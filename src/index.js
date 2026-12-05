@@ -2399,10 +2399,17 @@ client.on('interactionCreate', async (interaction) => {
   } catch (error) {
     console.error('Interaction failed:', error);
     const response = { content: 'Something went wrong while handling that request. Please try again.', ephemeral: true };
-    if (interaction.deferred) await interaction.editReply(response);
-    else if (interaction.isRepliable() && !interaction.replied) await interaction.reply(response);
+    try {
+      if (interaction.deferred || interaction.replied) await interaction.editReply(response);
+      else if (interaction.isRepliable()) await interaction.reply(response);
+    } catch (replyError) {
+      console.error('Failed to send error response:', replyError);
+    }
   }
 });
+
+process.on('unhandledRejection', (reason) => console.error('Unhandled rejection:', reason));
+client.on('error', (error) => console.error('Client error:', error));
 
 client.on('messageCreate', async (message) => {
   wrapMessageResponses(message);
