@@ -15,4 +15,9 @@ function ticketChannelName(type, username, product) {
   return [type, productSlug, usernameSlug].filter(Boolean).join('-').slice(0, 100).replace(/-+$/g, '');
 }
 
-module.exports = { ticketChannelName };
+function completedTicketChannelName(username) {
+  const usernameSlug = slug(username, 32) || 'customer';
+  return `done-pls-vouch-@${usernameSlug}`.slice(0, 100).replace(/-+$/g, '');
+}
+
+module.exports = { ticketChannelName, completedTicketChannelName };

@@ -34,7 +34,7 @@ const {
   tipMessage,
 } = require('../src/embeds');
 const commands = require('../src/commands');
-const { ticketChannelName } = require('../src/ticket-names');
+const { ticketChannelName, completedTicketChannelName } = require('../src/ticket-names');
 const {
   ticketOwnerId,
   isOrderTicket,
@@ -395,10 +395,10 @@ test('voided role can be granted and removed idempotently', async () => {
   assert.equal(await setVoidedRole(guild, 'voided', 'buyer', false), true);
   assert.equal(await setVoidedRole(guild, 'voided', 'buyer', false), false);
   assert.equal(roleIds.has('voided'), false);
-  assert.deepEqual(removedRoles, ['voided', 'voided']);
+  assert.deepEqual(removedRoles, ['voided']);
 });
 
-test('voided role removal calls Discord even when the member cache says the role is absent', async () => {
+test('voided role removal skips Discord when the member does not have the role', async () => {
   let removeCalled = false;
   const guild = {
     roles: { fetch: async () => ({ id: 'voided' }) },
@@ -416,7 +416,7 @@ test('voided role removal calls Discord even when the member cache says the role
   };
 
   assert.equal(await setVoidedRole(guild, 'voided', 'buyer', false), false);
-  assert.equal(removeCalled, true);
+  assert.equal(removeCalled, false);
 });
 
 test('only configured /setadmin and /setowner roles can claim or close tickets', () => {
@@ -451,6 +451,12 @@ test('ticket channel names include type, submitted form answer, and username', (
   );
   assert.equal(ticketChannelName('others', 'Alex Smith'), 'others-other-alex-smith');
   assert.ok(ticketChannelName('order', 'Alex', 'A'.repeat(200)).length <= 100);
+});
+
+test('completed ticket channel names ask for a vouch', () => {
+  assert.equal(completedTicketChannelName('Alex Smith'), 'done-pls-vouch-@alex-smith');
+  assert.equal(completedTicketChannelName(''), 'done-pls-vouch-@customer');
+  assert.ok(completedTicketChannelName('A'.repeat(200)).length <= 100);
 });
 
 test('ticket owner lookup only recognizes active ticket topics', () => {

@@ -62,7 +62,7 @@ const {
 } = require('./embeds');
 const { createProofCollage } = require('./vouch-proofs');
 const { ticketTranscriptText, ticketTranscriptAttachment } = require('./ticket-transcript');
-const { ticketChannelName } = require('./ticket-names');
+const { ticketChannelName, completedTicketChannelName } = require('./ticket-names');
 const {
   ticketOwnerId,
   isOrderTicket,
@@ -497,17 +497,6 @@ async function handleVouchPreviewButton(interaction) {
   if (action !== 'confirm') {
     return interaction.reply({ content: 'This vouch action is not valid.', ephemeral: true });
   }
-  if (preview.voidedRecovery) {
-    const settings = store.getSettings(preview.guildId);
-    if (!settings?.voidedRoleId
-      || !await interactionHasCurrentRole(interaction, settings.voidedRoleId)) {
-      discardVouchPreview(previewId);
-      return interaction.reply({
-        content: 'You no longer have the configured voided role and cannot confirm this vouch.',
-        ephemeral: true,
-      });
-    }
-  }
 
   preview.processing = true;
   await interaction.deferUpdate();
@@ -555,8 +544,12 @@ async function handleVouchPreviewButton(interaction) {
     if (!recordedVouch) {
       throw new Error(`Vouch already exists for ticket ${preview.ticketChannelId}.`);
     }
-    await updateVoidedRole(preview.guildId, preview.userId, false);
-    await restoreOrderCustomerRoles(orderToRestore);
+    if (preview.voidedRecovery) {
+      await restoreVoidedOrderCustomerRoles(orderToRestore);
+    } else {
+      await updateVoidedRole(preview.guildId, preview.userId, false);
+      await restoreOrderCustomerRoles(orderToRestore);
+    }
     let ownerDmSent = false;
     if (preview.warrantyDmUserId) {
       try {
@@ -825,6 +818,19 @@ async function restoreOrderCustomerRoles(order) {
     true,
     'shop announcement',
   );
+}
+
+async function restoreVoidedOrderCustomerRoles(order) {
+  const roleId = store.getSettings(order.guildId)?.voidedRoleId;
+  if (!roleId) return;
+  try {
+    const guild = await client.guilds.fetch(order.guildId);
+    if (!await setVoidedRole(guild, roleId, order.customerId, false)) return;
+  } catch (error) {
+    console.error(`Could not remove voided role ${roleId} for customer ${order.customerId}:`, error);
+    return;
+  }
+  await restoreOrderCustomerRoles(order);
 }
 
 async function updateMemberRole(guildId, userId, roleId, enabled, roleLabel) {
@@ -1550,9 +1556,16 @@ async function handleCommand(interaction) {
     }
     await interaction.deferReply({ ephemeral: true });
     const customerId = ticketCustomerId(interaction.channel, interaction.user.id);
+    let customerUsername;
+    try {
+      customerUsername = (await client.users.fetch(customerId)).username;
+    } catch (error) {
+      console.error(`Could not fetch username for order customer ${customerId}:`, error);
+    }
     const order = store.addOrder({
       guildId: interaction.guildId,
       customerId,
+      ...(customerUsername ? { customerUsername } : {}),
       sourceChannelId: interaction.channelId,
       items: interaction.options.getString('items', true),
       paymentMethod: interaction.options.getString('payment_method', true),
@@ -1859,10 +1872,6 @@ async function handleCommand(interaction) {
   if (interaction.commandName === 'vouch') {
     const settings = store.getSettings(interaction.guildId);
     if (interaction.channelId === settings?.voidVouchChannelId) {
-      if (!settings?.voidedRoleId
-        || !await interactionHasCurrentRole(interaction, settings.voidedRoleId)) {
-        return interaction.reply({ content: 'Only members with the configured voided role can vouch in this channel.', ephemeral: true });
-      }
       const order = await getEligibleVoidedVouchOrder(interaction.guildId, interaction.user.id);
       if (!order) {
         return interaction.reply({ content: 'No unvouched voided order is available for a vouch.', ephemeral: true });
@@ -2240,6 +2249,22 @@ async function handleButton(interaction) {
         || typeof sourceChannel.send !== 'function') {
         throw new Error(`Order source channel ${order.sourceChannelId} is unavailable or not a sendable server text channel.`);
       }
+      if (action === 'complete') {
+        let customerUsername = order.customerUsername;
+        if (!customerUsername) {
+          try {
+            const customer = await client.users.fetch(order.customerId);
+            customerUsername = customer.username;
+          } catch (error) {
+            console.error(`Could not fetch username for completed order ${order.id}:`, error);
+          }
+        }
+        try {
+          await sourceChannel.setName(completedTicketChannelName(customerUsername), 'Order completed');
+        } catch (error) {
+          console.error(`Could not rename completed order ticket ${sourceChannel.id}:`, error);
+        }
+      }
       await sendV2(sourceChannel, standardPayload({
         content: statusText,
         allowedMentions: { parse: [] },
@@ -2329,6 +2354,14 @@ client.on('interactionCreate', async (interaction) => {
     if (interaction.isChatInputCommand()) await handleCommand(interaction);
     else if (interaction.isButton() && interaction.customId.startsWith('vouch:shortcut:')) {
       const [, , guildId, ticketChannelId] = interaction.customId.split(':');
+      const ticket = await getEligibleVouchTicket(guildId, ticketChannelId, interaction.user.id);
+      if (!ticket) {
+        await interaction.reply({
+          content: 'This vouch button is only available to the owner of its active order ticket, and each ticket can be vouched once.',
+          ephemeral: true,
+        });
+        return;
+      }
       const ticketKey = `${guildId}:${ticketChannelId}`;
       if (pendingVouchesByTicket.has(ticketKey)) {
         await interaction.reply({

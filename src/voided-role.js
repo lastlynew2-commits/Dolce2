@@ -13,9 +13,9 @@ async function setVoidedRole(guild, roleId, userId, enabled) {
     await member.roles.add(role);
     return true;
   }
-  if (!enabled) {
+  if (!enabled && hasRole) {
     await member.roles.remove(role);
-    return hasRole;
+    return true;
   }
   return false;
 }
